@@ -6,8 +6,7 @@ service-candle owns `asset_candle` in the shared yield_sync_v1 database. No othe
   that has been deployed. Migrations are recorded in `service_candle_schema_migration`.
 - Views (`RECREATED` in `src/database_schema/view.rs`) are dropped and created again on every start; edit them in place.
   There are none now: it only drops the retired `v_candle_*` views.
-- Get asset ids from service-asset (`GET /asset/security`); never read or write `asset` or `security` directly. The one exception:
-  with `APP__DATABASE__READ_URL` set, candles are joined to that database's `asset` to match them by CIK.
+- Get asset ids from service-asset (`GET /asset/security`); never read or write `asset` or `security` directly.
 - Other services read candles only through `GET /candles/:asset_id` (`src/api.rs`), never from `asset_candle`.
 
 # Yield Sync services

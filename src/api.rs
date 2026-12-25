@@ -6,7 +6,6 @@ use serde::{ Deserialize, Serialize };
 
 use crate::database::table_asset_candle::{ self, Candle, TIMEFRAMES };
 use crate::log_error;
-use crate::service_asset;
 use crate::state::AppState;
 
 
@@ -65,30 +64,7 @@ async fn get_candles(
 	let maximum: u32 = state.config.maximum_candles_per_interval;
 	let limit: u32 = query.limit.unwrap_or(maximum).clamp(1, maximum);
 
-	let result: Result<Vec<Candle>, sqlx::Error> = match &state.read_db
-	{
-		None => table_asset_candle::select_recent(&state.db, asset_id, timeframe, limit).await,
-		Some(read_db) =>
-		{
-			// asset_id is ours; the other database numbers its assets itself, so match on the CIK
-			let asset_ids = service_asset::security_asset_ids(&state.config).await.map_err(
-				|error|
-				{
-					log_error!("Failed to look up asset {}: {}", asset_id, error);
-
-					(StatusCode::BAD_GATEWAY, "Failed to read candles".to_string())
-				}
-			)?;
-
-			match asset_ids.into_iter().find(|(_, id)| *id == asset_id)
-			{
-				Some((cik, _)) => table_asset_candle::select_recent_by_cik(read_db, &cik, timeframe, limit).await,
-				None => Ok(Vec::new()),
-			}
-		}
-	};
-
-	let candles: Vec<Candle> = result.map_err(
+	let candles: Vec<Candle> = table_asset_candle::select_recent(&state.db, asset_id, timeframe, limit).await.map_err(
 		|error|
 		{
 			log_error!("Failed to read candles: {}", error);
@@ -121,10 +97,8 @@ mod tests
 
 	use axum::body::Body;
 	use axum::http::Request;
-	use axum::routing::get as get_route;
 	use sqlx::mysql::MySqlPoolOptions;
 	use sqlx::MySqlPool;
-	use tokio::net::TcpListener;
 	use tower::ServiceExt;
 
 	use super::*;
@@ -136,7 +110,6 @@ mod tests
 		Config
 		{
 			database_url: String::new(),
-			database_read_url: None,
 			api_massive_key: None,
 			candle_generator_realtime: false,
 			maximum_candles_per_interval: 600,
@@ -150,7 +123,7 @@ mod tests
 
 	async fn get(db: MySqlPool, uri: &str, authorization: Option<&str>) -> (StatusCode, String)
 	{
-		let state: AppState = AppState { db, read_db: None, config: Arc::new(test_config()) };
+		let state: AppState = AppState { db, config: Arc::new(test_config()) };
 
 		let mut request = Request::builder().uri(uri);
 
@@ -219,44 +192,5 @@ mod tests
 
 		assert_eq!(status, StatusCode::OK);
 		assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["candles"], serde_json::json!([]));
-	}
-
-	/**
-	* Needs TEST_DATABASE_URL and tests/seed.sql loaded. The seeded database stands in for the read database, where Apple
-	* is asset 1; our own service-asset calls it 77.
-	*/
-	#[tokio::test]
-	#[ignore]
-	async fn read_database_candles_are_matched_by_cik()
-	{
-		let assets = Router::new().route(
-			"/asset/security",
-			get_route(|| async { Json(serde_json::json!([{ "cik": "320193", "asset_id": 77 }])) }),
-		);
-
-		let listener: TcpListener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-		let mut config: Config = test_config();
-
-		config.service_asset_url = format!("http://{}", listener.local_addr().unwrap());
-
-		tokio::spawn(async move { axum::serve(listener, assets).await.unwrap() });
-
-		let read_db: MySqlPool = MySqlPool::connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
-
-		// lazy_db() fails on any query, so the candles can only come from read_db
-		let state: AppState = AppState { db: lazy_db(), read_db: Some(read_db), config: Arc::new(config) };
-
-		for (uri, expected) in [("/candles/77?limit=2", 2), ("/candles/1?limit=2", 0)]
-		{
-			let request = Request::builder().uri(uri).header("authorization", "Bearer candle-key");
-			let response = app(state.clone()).oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
-
-			assert_eq!(response.status(), StatusCode::OK);
-
-			let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-			let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-
-			assert_eq!(body["candles"].as_array().unwrap().len(), expected, "{}", uri);
-		}
 	}
 }

@@ -12,7 +12,6 @@ use crate::config::Config;
 pub struct AppState
 {
 	pub db: MySqlPool,
-	pub read_db: Option<MySqlPool>,
 	pub config: Arc<Config>,
 }
 
@@ -21,6 +20,6 @@ impl AppState
 {
 	pub fn new(db: MySqlPool, config: Config) -> Self
 	{
-		Self { db, read_db: None, config: Arc::new(config) }
+		Self { db, config: Arc::new(config) }
 	}
 }
