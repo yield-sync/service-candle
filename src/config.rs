@@ -11,6 +11,9 @@ pub struct Config
 {
 	pub database_url: String,
 
+	/// GET /candles reads from this database instead, if set. Never written to.
+	pub database_read_url: Option<String>,
+
 	/// None -> no live feed: stored candles are still served
 	pub api_massive_key: Option<String>,
 
@@ -53,6 +56,31 @@ fn var_parse<T: std::str::FromStr>(name: &str, default: T) -> T
 
 
 /**
+* Append the database name to a URL that has no database path
+*/
+fn with_database_name(url: String, name: &str) -> String
+{
+	let scheme_end: usize = url.find("://").map(|i| i + 3).unwrap_or(0);
+
+	let has_database_path: bool = url[scheme_end..].split_once('/').map(
+		|(_, path)| !path.split('?').next().unwrap_or("").is_empty()
+	).unwrap_or(false);
+
+	if has_database_path
+	{
+		return url;
+	}
+
+	let (base, query) = match url.split_once('?')
+	{
+		Some((base, query)) => (base.trim_end_matches('/').to_string(), format!("?{}", query)),
+		None => (url.trim_end_matches('/').to_string(), String::new()),
+	};
+
+	format!("{}/{}{}", base, name, query)
+}
+
+/**
 * Build the MySQL URL from APP__DATABASE__URL or the APP__DATABASE__HOST/USER/PASSWORD/PORT parts.
 *
 * A URL without a database path works too; in that case APP__DATABASE__NAME (default
@@ -64,24 +92,7 @@ fn database_url() -> Result<String, String>
 
 	if let Some(url) = var("APP__DATABASE__URL")
 	{
-		let scheme_end: usize = url.find("://").map(|i| i + 3).unwrap_or(0);
-
-		let has_database_path: bool = url[scheme_end..].split_once('/').map(
-			|(_, path)| !path.split('?').next().unwrap_or("").is_empty()
-		).unwrap_or(false);
-
-		if has_database_path
-		{
-			return Ok(url);
-		}
-
-		let (base, query) = match url.split_once('?')
-		{
-			Some((base, query)) => (base.trim_end_matches('/').to_string(), format!("?{}", query)),
-			None => (url.trim_end_matches('/').to_string(), String::new()),
-		};
-
-		return Ok(format!("{}/{}{}", base, name, query));
+		return Ok(with_database_name(url, &name));
 	}
 
 	let host: String = var("APP__DATABASE__HOST").ok_or("Missing APP__DATABASE__URL or APP__DATABASE__HOST")?;
@@ -101,6 +112,13 @@ impl Config
 			Self
 			{
 				database_url: database_url()?,
+
+				database_read_url: var("APP__DATABASE__READ_URL").map(
+					|url| with_database_name(
+						url,
+						&var("APP__DATABASE__NAME").unwrap_or_else(|| "yield_sync_v1".to_string()),
+					)
+				),
 
 				api_massive_key: var("API__MASSIVE__KEY"),
 
