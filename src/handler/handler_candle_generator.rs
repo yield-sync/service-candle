@@ -516,7 +516,6 @@ mod tests
 			db,
 			crate::config::Config {
 				database_url,
-				database_read_url: None,
 				api_massive_key: None,
 				candle_generator_realtime: false,
 				maximum_candles_per_interval: 600,

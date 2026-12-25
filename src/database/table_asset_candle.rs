@@ -313,36 +313,3 @@ pub async fn select_recent(
 		db
 	).await
 }
-
-/**
-* select_recent by CIK, for a database whose asset ids differ from ours
-*/
-pub async fn select_recent_by_cik(
-	db: &MySqlPool,
-	cik: &str,
-	timeframe: u16,
-	limit: u32,
-) -> Result<Vec<Candle>, sqlx::Error>
-{
-	sqlx::query_as::<_, Candle>(
-		r#"
-			SELECT * FROM (
-				SELECT c.open, c.close, c.high, c.low, c.volume, c.start, c.end, c.unix_ms_start, c.unix_ms_end
-				FROM asset_candle c
-				JOIN asset a ON a.id = c.asset_id
-				WHERE a.security_cik = ? AND c.timeframe = ?
-				ORDER BY c.unix_ms_start DESC
-				LIMIT ?
-			) recent
-			ORDER BY unix_ms_start ASC
-		"#
-	).bind(
-		cik
-	).bind(
-		timeframe
-	).bind(
-		limit
-	).fetch_all(
-		db
-	).await
-}
