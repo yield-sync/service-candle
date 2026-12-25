@@ -110,7 +110,7 @@ mod tests
 		Config
 		{
 			database_url: String::new(),
-			api_massive_key: String::new(),
+			api_massive_key: None,
 			candle_generator_realtime: false,
 			maximum_candles_per_interval: 600,
 			black_listed_symbols: Vec::new(),

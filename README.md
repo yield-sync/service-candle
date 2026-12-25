@@ -42,6 +42,9 @@ Three tasks run side by side:
 | Rollups | 20 seconds past every minute, builds the most recently closed window of each timeframe in order: 3m and 5m from 1m, 15m from 5m, 60m from 15m, daily from 60m. One set-based query per timeframe covers every asset. The daily window is New York midnight to midnight (23 or 25 hours around DST). On the delayed feed, windows are built 15 minutes late to match. |
 | Pruner | Every 30 minutes, keeps only the newest `APP__CANDLESTICKS__MAXIMUM_CANDLES_PER_INTERVAL` candles per asset per timeframe. |
 
+Without `API__MASSIVE__KEY` none of the three start: no new candles are collected, and the API serves the ones already
+stored.
+
 If any task stops (a panic), the process exits non-zero so the platform restarts it.
 
 **Run exactly one instance.** Two would open two websockets and build and prune the same candles twice.

@@ -11,7 +11,8 @@ pub struct Config
 {
 	pub database_url: String,
 
-	pub api_massive_key: String,
+	/// None -> no live feed: stored candles are still served
+	pub api_massive_key: Option<String>,
 
 	/// true -> wss://socket.massive.com, otherwise the 15-minute delayed feed
 	pub candle_generator_realtime: bool,
@@ -101,7 +102,7 @@ impl Config
 			{
 				database_url: database_url()?,
 
-				api_massive_key: var("API__MASSIVE__KEY").ok_or("Missing API__MASSIVE__KEY")?,
+				api_massive_key: var("API__MASSIVE__KEY"),
 
 				candle_generator_realtime: var_bool("CANDLE_GENERATOR_REALTIME"),
 
@@ -168,5 +169,24 @@ mod tests
 		assert_eq!(database_url().unwrap(), "mysql://root:pw@localhost:3306/yield_sync_v1?ssl-mode=REQUIRED");
 
 		env::remove_var("APP__DATABASE__URL");
+	}
+
+	#[test]
+	fn massive_key_is_optional()
+	{
+		// The database parts, not the URL, which the test above changes
+		env::set_var("APP__DATABASE__HOST", "localhost");
+		env::set_var("APP__DATABASE__USER", "root");
+		env::set_var("APP__DATABASE__PASSWORD", "pw");
+		env::set_var("APP__SERVICE_ASSET__URL", "http://localhost:8081");
+		env::set_var("APP__SERVICE_ASSET__KEY", "asset-key");
+		env::set_var("APP__SERVICE_KEY", "candle-key");
+		env::remove_var("API__MASSIVE__KEY");
+
+		assert_eq!(Config::from_env().unwrap().api_massive_key, None);
+
+		env::set_var("API__MASSIVE__KEY", "  ");
+
+		assert_eq!(Config::from_env().unwrap().api_massive_key, None);
 	}
 }
