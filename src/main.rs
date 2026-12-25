@@ -12,9 +12,13 @@ mod state;
 mod util;
 
 use std::error::Error;
+use std::str::FromStr;
+use std::time::Duration;
 
 use dotenvy::dotenv;
 use futures_util::future::select_all;
+use sqlx::mysql::{ MySqlConnectOptions, MySqlPoolOptions };
+use sqlx::Executor;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{ signal, SignalKind };
 
@@ -69,7 +73,33 @@ async fn main() -> AppResult<()>
 
 	log_info!("🟢 Candle API listening on port {}", config.port);
 
-	let state: AppState = AppState::new(db_connection.pool().clone(), config);
+	let mut state: AppState = AppState::new(db_connection.pool().clone(), config);
+
+	// No migrations here, and the session is read only: this may be another environment's database
+	if let Some(url) = &state.config.database_read_url
+	{
+		let options: MySqlConnectOptions = MySqlConnectOptions::from_str(url)?.timezone(Some("+00:00".to_string()));
+
+		state.read_db = Some(
+			MySqlPoolOptions::new().max_connections(5).acquire_timeout(Duration::from_secs(10)).after_connect(
+				|connection, _|
+				{
+					Box::pin(
+						async move
+						{
+							connection.execute("SET SESSION TRANSACTION READ ONLY").await?;
+
+							Ok(())
+						}
+					)
+				}
+			).connect_with(
+				options
+			).await?
+		);
+
+		log_info!("🟢 Candle API reads from APP__DATABASE__READ_URL");
+	}
 
 	let mut tasks = handler_candle_generator::spawn(&state);
 

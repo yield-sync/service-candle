@@ -32,6 +32,14 @@ The code that actually creates each service's tables is its migrations file.
 **Deploy order:** service-asset, then service-security, then this. It exits with an error on start if `asset` or
 `security_exchange_ticker` is missing.
 
+## Reading candles from another database
+
+Set `APP__DATABASE__READ_URL` (e.g. to Railway's public MySQL URL) and `GET /candles` answers from that database.
+Everything else, including writes, still uses `APP__DATABASE__URL`. The session on the other database is read only.
+
+Asset ids differ between databases, so the requested id is turned into a CIK through your own service-asset and matched
+on the CIK there. Without the variable, everything uses `APP__DATABASE__URL`.
+
 ## How it works
 
 Three tasks run side by side:
