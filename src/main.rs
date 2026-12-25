@@ -12,47 +12,19 @@ mod state;
 mod util;
 
 use std::error::Error;
-use std::str::FromStr;
-use std::time::Duration;
 
 use dotenvy::dotenv;
 use futures_util::future::select_all;
-use sqlx::mysql::{ MySqlConnectOptions, MySqlPoolOptions };
-use sqlx::MySqlPool;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{ signal, SignalKind };
 
 use crate::config::Config;
+use crate::database::database_connection::DatabaseConnection;
 use crate::handler::handler_candle_generator;
 use crate::state::AppState;
 
 type AppResult<T> = Result<T, Box<dyn Error>>;
 
-
-async fn connect(config: &Config) -> AppResult<MySqlPool>
-{
-	// Session time zone UTC: DATETIME values are read and written as UTC, and FROM_UNIXTIME() is UTC
-	let options: MySqlConnectOptions = MySqlConnectOptions::from_str(&config.database_url)?.timezone(
-		Some("+00:00".to_string())
-	);
-
-	log_info!("Connecting to {}", config.database_url_redacted());
-
-	database_schema::create_database(&options).await?;
-
-	// One connection each for the websocket inserts, the derivative builder and the pruner, plus headroom
-	let pool: MySqlPool = MySqlPoolOptions::new().max_connections(5).acquire_timeout(
-		Duration::from_secs(10)
-	).connect_with(
-		options
-	).await?;
-
-	database_schema::prepare(&pool).await?;
-
-	log_info!("🟢 Connected to MySQL");
-
-	Ok(pool)
-}
 
 async fn shutdown_signal()
 {
@@ -86,7 +58,7 @@ async fn main() -> AppResult<()>
 
 	let config: Config = Config::from_env()?;
 
-	let pool: MySqlPool = connect(&config).await?;
+	let db_connection: DatabaseConnection = DatabaseConnection::new(&config).await?;
 
 	// [::] so Railway's private network (IPv6) can reach it; 0.0.0.0 on machines without IPv6
 	let listener: TcpListener = match TcpListener::bind(format!("[::]:{}", config.port)).await
@@ -97,7 +69,7 @@ async fn main() -> AppResult<()>
 
 	log_info!("🟢 Candle API listening on port {}", config.port);
 
-	let state: AppState = AppState::new(pool.clone(), config);
+	let state: AppState = AppState::new(db_connection.pool().clone(), config);
 
 	let mut tasks = handler_candle_generator::spawn(&state);
 
@@ -127,7 +99,7 @@ async fn main() -> AppResult<()>
 		}
 	};
 
-	pool.close().await;
+	db_connection.pool().close().await;
 
 	result
 }
