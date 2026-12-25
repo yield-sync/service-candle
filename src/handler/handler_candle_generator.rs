@@ -39,18 +39,29 @@ const DERIVATIVES: [(u16, u16); 5] = [(3, 1), (5, 1), (15, 5), (60, 15), (1440, 
 
 
 /**
-* Start the minute-candle websocket, the derivative builder and the pruner.
+* Start the minute-candle websocket, the derivative builder and the pruner. Without a Massive key none of them start.
 *
 * @dev Each task loops forever, so a finished handle means it panicked.
 */
 pub fn spawn(state: &AppState) -> Vec<JoinHandle<()>>
 {
+	let key: String = match &state.config.api_massive_key
+	{
+		Some(key) => key.clone(),
+		None =>
+		{
+			log_warn!("[CandleGenerator] No API__MASSIVE__KEY: no new candles, only serving stored ones");
+
+			return Vec::new();
+		}
+	};
+
 	let feed: &str = if state.config.candle_generator_realtime { "real-time" } else { "delayed" };
 
 	log_info!("🟢 [CandleGenerator] Running ({} feed)", feed);
 
 	vec![
-		tokio::spawn(run_websocket(state.clone())),
+		tokio::spawn(run_websocket(state.clone(), key)),
 		tokio::spawn(run_derivatives(state.clone())),
 		tokio::spawn(run_pruner(state.clone())),
 	]
@@ -180,7 +191,7 @@ async fn parse_frame(state: &AppState, tickers: &mut TickerMap, events: &[Value]
 	candles
 }
 
-async fn connect_once(state: &AppState, tickers: &mut TickerMap) -> Result<(), String>
+async fn connect_once(state: &AppState, key: &str, tickers: &mut TickerMap) -> Result<(), String>
 {
 	let host: &str = if state.config.candle_generator_realtime
 	{
@@ -194,8 +205,6 @@ async fn connect_once(state: &AppState, tickers: &mut TickerMap) -> Result<(), S
 	log_info!("⏳ [CandleGenerator] Connecting to {}/stocks..", host);
 
 	let (mut socket, _) = connect_async(format!("{}/stocks", host)).await.map_err(|e| e.to_string())?;
-
-	let key: &str = &state.config.api_massive_key;
 
 	let auth: String = json!({ "action": "auth", "params": key }).to_string();
 
@@ -275,7 +284,7 @@ async fn connect_once(state: &AppState, tickers: &mut TickerMap) -> Result<(), S
 	Err("stream ended".to_string())
 }
 
-async fn run_websocket(state: AppState)
+async fn run_websocket(state: AppState, key: String)
 {
 	let mut tickers = TickerMap { map: HashMap::new(), loaded_at: None };
 	let mut attempt: u32 = 0;
@@ -284,7 +293,7 @@ async fn run_websocket(state: AppState)
 	{
 		let started: Instant = Instant::now();
 
-		if let Err(error) = connect_once(&state, &mut tickers).await
+		if let Err(error) = connect_once(&state, &key, &mut tickers).await
 		{
 			log_error!("🔴 [CandleGenerator] Websocket: {}", error);
 		}
@@ -507,7 +516,7 @@ mod tests
 			db,
 			crate::config::Config {
 				database_url,
-				api_massive_key: String::new(),
+				api_massive_key: None,
 				candle_generator_realtime: false,
 				maximum_candles_per_interval: 600,
 				black_listed_symbols: vec![],
