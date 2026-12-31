@@ -283,6 +283,94 @@ pub struct Candle
 
 
 /**
+* An asset's latest 1m close, and the close it is compared against for each timeframe
+*/
+#[derive(Debug, sqlx::FromRow)]
+pub struct PriceRow
+{
+	pub asset_id: i32,
+	pub price: Decimal,
+	pub at: NaiveDateTime,
+	pub close_1: Option<Decimal>,
+	pub close_3: Option<Decimal>,
+	pub close_5: Option<Decimal>,
+	pub close_15: Option<Decimal>,
+	pub close_60: Option<Decimal>,
+	pub close_1440: Option<Decimal>,
+}
+
+
+/**
+* The latest price of each asset with the closes to compare it against. Assets without 1m candles are left out.
+*
+* @dev close_N is the last 1m close at least N minutes before the latest one. close_1440 is the last daily close from a
+* day that ended before the latest candle, so across a weekend it is still the previous trading day.
+*/
+pub async fn select_prices(db: &MySqlPool, asset_ids: &[i32]) -> Result<Vec<PriceRow>, sqlx::Error>
+{
+	if asset_ids.is_empty()
+	{
+		return Ok(Vec::new());
+	}
+
+	let sql: String = format!(
+		r#"
+			SELECT
+				latest.asset_id,
+				latest.close AS price,
+				latest.end AS at,
+				(
+					SELECT c.close FROM asset_candle c
+					WHERE c.asset_id = latest.asset_id AND c.timeframe = 1 AND c.unix_ms_start <= latest.unix_ms_start - 60000
+					ORDER BY c.unix_ms_start DESC LIMIT 1
+				) AS close_1,
+				(
+					SELECT c.close FROM asset_candle c
+					WHERE c.asset_id = latest.asset_id AND c.timeframe = 1 AND c.unix_ms_start <= latest.unix_ms_start - 180000
+					ORDER BY c.unix_ms_start DESC LIMIT 1
+				) AS close_3,
+				(
+					SELECT c.close FROM asset_candle c
+					WHERE c.asset_id = latest.asset_id AND c.timeframe = 1 AND c.unix_ms_start <= latest.unix_ms_start - 300000
+					ORDER BY c.unix_ms_start DESC LIMIT 1
+				) AS close_5,
+				(
+					SELECT c.close FROM asset_candle c
+					WHERE c.asset_id = latest.asset_id AND c.timeframe = 1 AND c.unix_ms_start <= latest.unix_ms_start - 900000
+					ORDER BY c.unix_ms_start DESC LIMIT 1
+				) AS close_15,
+				(
+					SELECT c.close FROM asset_candle c
+					WHERE c.asset_id = latest.asset_id AND c.timeframe = 1 AND c.unix_ms_start <= latest.unix_ms_start - 3600000
+					ORDER BY c.unix_ms_start DESC LIMIT 1
+				) AS close_60,
+				(
+					SELECT c.close FROM asset_candle c
+					WHERE c.asset_id = latest.asset_id AND c.timeframe = 1440 AND c.unix_ms_end <= latest.unix_ms_start
+					ORDER BY c.unix_ms_start DESC LIMIT 1
+				) AS close_1440
+			FROM asset_candle latest
+			WHERE latest.timeframe = 1
+			AND latest.asset_id IN ({asset_ids})
+			AND latest.unix_ms_start = (
+				SELECT MAX(c.unix_ms_start) FROM asset_candle c WHERE c.asset_id = latest.asset_id AND c.timeframe = 1
+			)
+		"#,
+		asset_ids = placeholders(asset_ids.len()),
+	);
+
+	let mut query = sqlx::query_as::<_, PriceRow>(&sql);
+
+	for asset_id in asset_ids
+	{
+		query = query.bind(*asset_id);
+	}
+
+	query.fetch_all(db).await
+}
+
+
+/**
 * Most recent `limit` candles, oldest first (chart order)
 */
 pub async fn select_recent(
