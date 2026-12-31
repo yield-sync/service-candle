@@ -98,6 +98,21 @@ Returns the newest `limit` candles of one asset and timeframe, oldest first (cha
 - `limit` defaults to, and is capped at, `APP__CANDLESTICKS__MAXIMUM_CANDLES_PER_INTERVAL`.
 - An asset with no candles answers 200 with an empty list.
 
+### `POST /candles/changes`
+
+Same key. Body `{"asset_ids": [1, 2]}` (at most 500). service-portfolio calls it to price a watchlist.
+
+Returns each asset's latest 1m close and its percent gain over every timeframe. Assets with no candles are left out.
+
+```json
+[
+	{ "asset_id": 1, "price": 201.2, "at": "2025-11-24T16:01:00Z", "changes": { "1": 0.5, "3": 0.8, "5": null, "15": null, "60": null, "1440": -1.2 } }
+]
+```
+
+`1` to `60` compare with the last 1m close at least that many minutes earlier. `1440` compares with the previous
+day's close. A change is `null` when there is no candle that old.
+
 ## Tests
 
 ```shell
