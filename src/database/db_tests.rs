@@ -44,7 +44,7 @@ fn minute(asset_id: i32, start_ms: i64, open: &str, close: &str, high: &str, low
 		close: d(close),
 		high: d(high),
 		low: d(low),
-		volume,
+		volume: Decimal::from(volume),
 		unix_ms_start: start_ms,
 		unix_ms_end: start_ms + 60_000,
 	}
@@ -106,12 +106,12 @@ async fn candles_aggregate_upsert_and_prune()
 	assert_eq!(aapl_3m[0].close, d("200.5"), "last minute (unix_ms_end == window end) must be included");
 	assert_eq!(aapl_3m[0].high, d("202.4"));
 	assert_eq!(aapl_3m[0].low, d("199.9"));
-	assert_eq!(aapl_3m[0].volume, 3400);
+	assert_eq!(aapl_3m[0].volume, d("3400"));
 	assert_eq!(aapl_3m[0].unix_ms_end, base + 180_000);
 
 	let brk_3m = table_asset_candle::select_recent(&db, 2, 3, 10).await.unwrap();
 
-	assert_eq!((brk_3m[0].open, brk_3m[0].close, brk_3m[0].volume), (d("700000"), d("700005"), 12));
+	assert_eq!((brk_3m[0].open, brk_3m[0].close, brk_3m[0].volume), (d("700000"), d("700005"), d("12")));
 
 	// Re-running the same window is idempotent
 	table_asset_candle::aggregate(&db, &ids, 1, 3, base, base + 180_000).await.unwrap();
@@ -151,4 +151,45 @@ async fn tickers_come_with_their_cik()
 		],
 		"tickerless securities have no rows",
 	);
+}
+
+#[tokio::test]
+#[ignore]
+async fn fractions_of_a_coin_and_tiny_prices_survive()
+{
+	let db: MySqlPool = pool().await;
+
+	let base: i64 = 1_800_000_000_000;
+
+	let mut first: NewCandle = minute(
+		3,
+		base,
+		"0.000012345678",
+		"0.000012345678",
+		"0.000012345678",
+		"0.000012345678",
+		0,
+	);
+	let mut second: NewCandle = minute(
+		3,
+		base + 60_000,
+		"0.000012345679",
+		"0.000012345679",
+		"0.000012345679",
+		"0.000012345679",
+		0,
+	);
+
+	first.volume = d("0.35");
+	second.volume = d("0.00000001");
+
+	table_asset_candle::insert_batch(&db, 1, &[first, second]).await.unwrap();
+	table_asset_candle::aggregate(&db, &[3], 1, 3, base, base + 180_000).await.unwrap();
+
+	let candle = table_asset_candle::select_recent(&db, 3, 3, 1).await.unwrap().remove(0);
+
+	sqlx::query("DELETE FROM asset_candle WHERE asset_id = 3").execute(&db).await.unwrap();
+
+	assert_eq!(candle.volume, d("0.35000001"));
+	assert_eq!((candle.open, candle.close), (d("0.000012345678"), d("0.000012345679")));
 }
