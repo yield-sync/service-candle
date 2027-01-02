@@ -1,4 +1,6 @@
 use chrono::{ NaiveDateTime, SecondsFormat };
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
 use serde::Serializer;
 
 
@@ -9,6 +11,18 @@ use serde::Serializer;
 pub fn ser_utc<S: Serializer>(value: &NaiveDateTime, serializer: S) -> Result<S::Ok, S::Error>
 {
 	serializer.serialize_str(&value.and_utc().to_rfc3339_opts(SecondsFormat::Secs, true))
+}
+
+/**
+* Whole volumes (every stock) stay JSON integers; fractions of a coin are decimals
+*/
+pub fn ser_volume<S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error>
+{
+	match value.to_i64().filter(|whole| Decimal::from(*whole) == *value)
+	{
+		Some(whole) => serializer.serialize_i64(whole),
+		None => serializer.serialize_f64(value.to_f64().unwrap_or_default()),
+	}
 }
 
 /**
@@ -28,6 +42,22 @@ mod tests
 {
 	use super::*;
 
+
+	#[test]
+	fn volumes()
+	{
+		let json = |value: &str| -> String
+		{
+			let mut out: Vec<u8> = Vec::new();
+
+			ser_volume(&value.parse().unwrap(), &mut serde_json::Serializer::new(&mut out)).unwrap();
+
+			String::from_utf8(out).unwrap()
+		};
+
+		assert_eq!(json("1000.00000000"), "1000");
+		assert_eq!(json("0.35000000"), "0.35");
+	}
 
 	#[test]
 	fn tickers()

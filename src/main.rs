@@ -8,6 +8,7 @@ mod database_schema;
 mod handler;
 mod logger;
 mod service_asset;
+mod service_cryptocurrency;
 mod state;
 mod util;
 
@@ -20,7 +21,7 @@ use tokio::signal::unix::{ signal, SignalKind };
 
 use crate::config::Config;
 use crate::database::database_connection::DatabaseConnection;
-use crate::handler::handler_candle_generator;
+use crate::handler::{ handler_candle_generator, handler_crypto_generator };
 use crate::state::AppState;
 
 type AppResult<T> = Result<T, Box<dyn Error>>;
@@ -72,6 +73,17 @@ async fn main() -> AppResult<()>
 	let state: AppState = AppState::new(db_connection.pool().clone(), config);
 
 	let mut tasks = handler_candle_generator::spawn(&state);
+
+	if let Some(crypto) = &state.config.crypto
+	{
+		tasks.extend(handler_crypto_generator::spawn(&state, crypto));
+	}
+
+	// Rollups and pruning serve both stocks and crypto
+	if !tasks.is_empty()
+	{
+		tasks.extend(handler_candle_generator::spawn_maintenance(&state));
+	}
 
 	let api_state: AppState = state.clone();
 

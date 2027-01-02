@@ -25,7 +25,7 @@ pub struct NewCandle
 	pub close: Decimal,
 	pub high: Decimal,
 	pub low: Decimal,
-	pub volume: i64,
+	pub volume: Decimal,
 	pub unix_ms_start: i64,
 	pub unix_ms_end: i64,
 }
@@ -272,7 +272,8 @@ pub struct Candle
 	pub close: Decimal,
 	pub high: Decimal,
 	pub low: Decimal,
-	pub volume: i64,
+	#[serde(serialize_with = "crate::util::ser_volume")]
+	pub volume: Decimal,
 	#[serde(serialize_with = "crate::util::ser_utc")]
 	pub start: NaiveDateTime,
 	#[serde(serialize_with = "crate::util::ser_utc")]

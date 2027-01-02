@@ -2,6 +2,23 @@ use std::env;
 
 
 /**
+* Where crypto candles come from
+*/
+#[derive(Debug, Clone)]
+pub struct CryptoConfig
+{
+	/// service-cryptocurrency, e.g. http://service-cryptocurrency.railway.internal:8080
+	pub service_url: String,
+
+	/// Must match service-cryptocurrency's APP__SERVICE_KEY
+	pub service_key: String,
+
+	pub coinbase_url: String,
+	pub coinbase_rest_url: String,
+	pub binance_url: String,
+}
+
+/**
 * Runtime configuration, read once from the environment at startup.
 *
 * Variable names match the API server so both services can share the same database and candle settings.
@@ -33,6 +50,9 @@ pub struct Config
 
 	/// Port of the candle API
 	pub port: u16,
+
+	/// None -> no crypto candles
+	pub crypto: Option<CryptoConfig>,
 }
 
 
@@ -93,6 +113,31 @@ fn database_url() -> Result<String, String>
 }
 
 
+fn crypto_config() -> Result<Option<CryptoConfig>, String>
+{
+	let service_url: String = match var("APP__SERVICE_CRYPTOCURRENCY__URL")
+	{
+		Some(url) => url.trim_end_matches('/').to_string(),
+		None => return Ok(None),
+	};
+
+	let url = |name: &str, default: &str| var(name).unwrap_or_else(|| default.to_string());
+
+	Ok(
+		Some(
+			CryptoConfig
+			{
+				service_url,
+				service_key: var("APP__SERVICE_CRYPTOCURRENCY__KEY").ok_or("Missing APP__SERVICE_CRYPTOCURRENCY__KEY")?,
+				coinbase_url: url("APP__COINBASE__URL", "wss://ws-feed.exchange.coinbase.com"),
+				coinbase_rest_url: url("APP__COINBASE__REST_URL", "https://api.exchange.coinbase.com"),
+				binance_url: url("APP__BINANCE__URL", "wss://stream.binance.us:9443"),
+			}
+		)
+	)
+}
+
+
 impl Config
 {
 	pub fn from_env() -> Result<Self, String>
@@ -123,6 +168,8 @@ impl Config
 				service_key: var("APP__SERVICE_KEY").ok_or("Missing APP__SERVICE_KEY")?,
 
 				port: var_parse("PORT", 8080),
+
+				crypto: crypto_config()?,
 			}
 		)
 	}

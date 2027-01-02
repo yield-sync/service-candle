@@ -29,7 +29,7 @@ The code that actually creates each service's tables is its migrations file.
 - **server** (the API) asks this service's `GET /candles/:asset_id` and serves the answer at
   `GET /api/stock/:cik/candles`. It never reads `asset_candle`.
 
-**Deploy order:** service-asset, then service-security, then this. It exits with an error on start if `asset` or
+**Deploy order:** service-asset, then service-security (and service-cryptocurrency for crypto), then this. It exits with an error on start if `asset` or
 `security_exchange_ticker` is missing.
 
 ## How it works
@@ -42,8 +42,19 @@ Three tasks run side by side:
 | Rollups | 20 seconds past every minute, builds the most recently closed window of each timeframe in order: 3m and 5m from 1m, 15m from 5m, 60m from 15m, daily from 60m. One set-based query per timeframe covers every asset. The daily window is New York midnight to midnight (23 or 25 hours around DST). On the delayed feed, windows are built 15 minutes late to match. |
 | Pruner | Every 30 minutes, keeps only the newest `APP__CANDLESTICKS__MAXIMUM_CANDLES_PER_INTERVAL` candles per asset per timeframe. |
 
-Without `API__MASSIVE__KEY` none of the three start: no new candles are collected, and the API serves the ones already
-stored.
+Without `API__MASSIVE__KEY` there are no new stock candles. Rollups and pruning run when stocks or crypto are on.
+
+### Crypto
+
+Set `APP__SERVICE_CRYPTOCURRENCY__URL` and `__KEY` to turn it on. service-cryptocurrency's `GET /exchange-pairs` says
+which market belongs to which asset. No exchange account or API key is needed.
+
+- **Coinbase** is first choice: 1m candles are built from its trade feed.
+- **Binance.US** (1m klines) is the backup: it supplies coins Coinbase doesn't list, and every coin while the Coinbase
+  connection is down. `APP__BINANCE__URL` overrides the endpoint.
+- Crypto rollups are never delayed, and the daily candle is New York midnight to midnight, as for stocks.
+
+The exchanges' market data terms limit showing their data to third parties. Check them before showing it to users.
 
 If any task stops (a panic), the process exits non-zero so the platform restarts it.
 

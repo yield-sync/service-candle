@@ -181,7 +181,6 @@ pub fn app(state: AppState) -> Router
 #[cfg(test)]
 mod tests
 {
-	use std::sync::Arc;
 
 	use axum::body::Body;
 	use axum::http::Request;
@@ -206,12 +205,13 @@ mod tests
 			service_asset_key: String::new(),
 			service_key: "candle-key".to_string(),
 			port: 0,
+			crypto: None,
 		}
 	}
 
 	async fn get(db: MySqlPool, uri: &str, authorization: Option<&str>) -> (StatusCode, String)
 	{
-		let state: AppState = AppState { db, config: Arc::new(test_config()) };
+		let state: AppState = AppState::new(db, test_config());
 
 		let mut request = Request::builder().uri(uri);
 
@@ -305,7 +305,7 @@ mod tests
 			).await.unwrap();
 		}
 
-		let state: AppState = AppState { db: db.clone(), config: Arc::new(test_config()) };
+		let state: AppState = AppState::new(db.clone(), test_config());
 
 		let request = Request::builder().method("POST").uri("/candles/changes").header(
 			"authorization",

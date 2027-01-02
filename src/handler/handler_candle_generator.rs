@@ -39,7 +39,7 @@ const DERIVATIVES: [(u16, u16); 5] = [(3, 1), (5, 1), (15, 5), (60, 15), (1440, 
 
 
 /**
-* Start the minute-candle websocket, the derivative builder and the pruner. Without a Massive key none of them start.
+* Start the stock minute-candle websocket. Without a Massive key it doesn't start.
 *
 * @dev Each task loops forever, so a finished handle means it panicked.
 */
@@ -60,11 +60,15 @@ pub fn spawn(state: &AppState) -> Vec<JoinHandle<()>>
 
 	log_info!("🟢 [CandleGenerator] Running ({} feed)", feed);
 
-	vec![
-		tokio::spawn(run_websocket(state.clone(), key)),
-		tokio::spawn(run_derivatives(state.clone())),
-		tokio::spawn(run_pruner(state.clone())),
-	]
+	vec![tokio::spawn(run_websocket(state.clone(), key))]
+}
+
+/**
+* Start the derivative builder and the pruner, which work on the minute candles of every source
+*/
+pub fn spawn_maintenance(state: &AppState) -> Vec<JoinHandle<()>>
+{
+	vec![tokio::spawn(run_derivatives(state.clone())), tokio::spawn(run_pruner(state.clone()))]
 }
 
 
@@ -129,7 +133,7 @@ impl TickerMap
 
 fn decimal(value: &Value) -> Option<Decimal>
 {
-	value.as_f64().filter(|f| f.is_finite()).and_then(Decimal::from_f64_retain).map(|d| d.round_dp(8))
+	value.as_f64().filter(|f| f.is_finite()).and_then(Decimal::from_f64_retain).map(|d| d.round_dp(12))
 }
 
 /**
@@ -174,7 +178,7 @@ async fn parse_frame(state: &AppState, tickers: &mut TickerMap, events: &[Value]
 						close: decimal(event.get("c")?)?,
 						high: decimal(event.get("h")?)?,
 						low: decimal(event.get("l")?)?,
-						volume: event.get("v")?.as_f64()?.round() as i64,
+						volume: Decimal::from(event.get("v")?.as_f64()?.round() as i64),
 						unix_ms_start: event.get("s")?.as_i64()?,
 						unix_ms_end: event.get("e")?.as_i64()?,
 					}
@@ -347,7 +351,7 @@ pub fn closed_window(timeframe: u16, now: DateTime<Utc>) -> (i64, i64)
 
 async fn run_derivatives(state: AppState)
 {
-	let delay: Duration = if state.config.candle_generator_realtime
+	let stock_delay: Duration = if state.config.candle_generator_realtime
 	{
 		Duration::zero()
 	}
@@ -356,7 +360,8 @@ async fn run_derivatives(state: AppState)
 		Duration::from_std(DELAY).unwrap_or_default()
 	};
 
-	let mut last_built: HashMap<u16, i64> = HashMap::new();
+	// Keyed by (timeframe, is crypto): the two are built for different windows
+	let mut last_built: HashMap<(u16, bool), i64> = HashMap::new();
 
 	loop
 	{
@@ -385,33 +390,51 @@ async fn run_derivatives(state: AppState)
 			}
 		};
 
-		if asset_ids.is_empty()
+		let (crypto, stocks): (Vec<i32>, Vec<i32>) =
+		{
+			let crypto_asset_ids = state.crypto_asset_ids.read().unwrap();
+
+			asset_ids.into_iter().partition(|id| crypto_asset_ids.contains(id))
+		};
+
+		// Crypto is real-time even when the stock feed is delayed
+		build_derivatives(&state, &stocks, false, Utc::now() - stock_delay, &mut last_built).await;
+		build_derivatives(&state, &crypto, true, Utc::now(), &mut last_built).await;
+	}
+}
+
+async fn build_derivatives(
+	state: &AppState,
+	asset_ids: &[i32],
+	is_crypto: bool,
+	market_now: DateTime<Utc>,
+	last_built: &mut HashMap<(u16, bool), i64>,
+)
+{
+	if asset_ids.is_empty()
+	{
+		return;
+	}
+
+	// In order, so each timeframe's source window (e.g. the 5m candles for a 15m candle) is built first
+	for (target, source) in DERIVATIVES
+	{
+		let (start, end) = closed_window(target, market_now);
+
+		if last_built.get(&(target, is_crypto)) == Some(&end)
 		{
 			continue;
 		}
 
-		let market_now: DateTime<Utc> = Utc::now() - delay;
-
-		// In order, so each timeframe's source window (e.g. the 5m candles for a 15m candle) is built first
-		for (target, source) in DERIVATIVES
+		match table_asset_candle::aggregate(&state.db, asset_ids, source, target, start, end).await
 		{
-			let (start, end) = closed_window(target, market_now);
-
-			if last_built.get(&target) == Some(&end)
+			Ok(rows) =>
 			{
-				continue;
-			}
+				log_debug!("[CandleGenerator] {}m window {}-{}: {} rows", target, start, end, rows);
 
-			match table_asset_candle::aggregate(&state.db, &asset_ids, source, target, start, end).await
-			{
-				Ok(rows) =>
-				{
-					log_debug!("[CandleGenerator] {}m window {}-{}: {} rows", target, start, end, rows);
-
-					last_built.insert(target, end);
-				}
-				Err(error) => log_error!("[CandleGenerator] Failed to build {}m candles: {}", target, error),
+				last_built.insert((target, is_crypto), end);
 			}
+			Err(error) => log_error!("[CandleGenerator] Failed to build {}m candles: {}", target, error),
 		}
 	}
 }
@@ -524,6 +547,7 @@ mod tests
 				service_asset_key: "test-key".to_string(),
 				service_key: String::new(),
 				port: 0,
+				crypto: None,
 			},
 		)
 	}
